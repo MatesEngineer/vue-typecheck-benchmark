@@ -72,6 +72,23 @@ vp run check:vize-cli
 It is intentionally excluded from the five-way Content Mapper table so that unlike pipelines are
 not presented as interchangeable.
 
+### CI comparison
+
+The [`benchmark`](./.github/workflows/benchmark.yml) workflow runs on pull requests that touch
+dependencies, scripts, the corpus, or tsconfig files, and on demand through `workflow_dispatch`
+(`base-ref`, `runs`, and `memory-runs` inputs). It checks out the base and head revisions into one
+`macos-15` job, alternates base and head for timing, `vize check` scaling, and peak memory, and
+writes a base → head table to the job summary. The new reports are uploaded as the
+`benchmark-results` artifact.
+
+GitHub-hosted runners are shared VMs with fewer cores than the recorded machine, so use the CI run
+to see whether a version bump moves each lane, not as the published figures. Compare two result
+directories locally with:
+
+```sh
+vp run compare --base <base-results-dir> --head <head-results-dir>
+```
+
 ## Recorded result
 
 Apple M5 Pro, 48 GiB RAM, Node.js 26.13.0, `vize@0.746.0`, `@vue/content-mapper@4.0.0-alpha.3`,
