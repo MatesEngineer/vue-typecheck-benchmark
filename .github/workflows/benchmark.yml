@@ -1,0 +1,119 @@
+name: benchmark
+
+# Measures the base and head revisions back to back in one job, so both sides share the same
+# runner. GitHub-hosted runners are shared VMs: read the base → head comparison, not the absolute
+# numbers, and keep publishing README figures from a quiet local machine.
+
+on:
+  pull_request:
+    paths:
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tools/**
+      - scripts/**
+      - src/**
+      - tsconfig*.json
+      - .github/workflows/benchmark.yml
+  workflow_dispatch:
+    inputs:
+      base-ref:
+        description: Revision to compare against
+        default: main
+      runs:
+        description: Fresh-process runs per checker (timing and checker scaling)
+        default: "5"
+      memory-runs:
+        description: Fresh-process runs per checker (peak memory)
+        default: "3"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      RUNS: ${{ inputs.runs || '5' }}
+      MEMORY_RUNS: ${{ inputs.memory-runs || '3' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: head
+      - uses: actions/checkout@v7
+        with:
+          path: base
+          ref: ${{ github.event.pull_request.base.sha || inputs.base-ref }}
+      - uses: voidzero-dev/setup-vp@v1.21.2
+        with:
+          version: 1.3.0
+          node-version: 26
+          cache: false
+          run-install: false
+      - name: Install base
+        working-directory: base
+        run: vp install
+      - name: Install head
+        working-directory: head
+        run: vp install
+      - name: Record versions
+        run: |
+          for side in base head; do
+            echo "$side: $(cd "$side" && node_modules/.bin/vize --version), $(cd "$side" && node_modules/.bin/tsrs --version)"
+          done
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize vm.loadavg
+
+      # Alternate base and head per benchmark, so slow drift on the runner hits both sides.
+      - name: Timing (base)
+        working-directory: base
+        run: vp run --no-cache benchmark --runs "$RUNS"
+      - name: Timing (head)
+        working-directory: head
+        run: vp run --no-cache benchmark --runs "$RUNS"
+      - name: vize check scaling (base)
+        working-directory: base
+        run: vp run --no-cache benchmark:vize-checkers --runs "$RUNS"
+      - name: vize check scaling (head)
+        working-directory: head
+        run: vp run --no-cache benchmark:vize-checkers --runs "$RUNS"
+      - name: Peak memory (base)
+        working-directory: base
+        run: vp run --no-cache benchmark:memory --runs "$MEMORY_RUNS"
+      - name: Peak memory (head)
+        working-directory: head
+        run: vp run --no-cache benchmark:memory --runs "$MEMORY_RUNS"
+
+      # Only reports produced by this job: a failed step must not fall back to committed results.
+      - name: Collect new reports
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p reports/base reports/head
+          for side in base head; do
+            (cd "$side" && git ls-files --others --exclude-standard benchmark/results) |
+              while read -r report; do cp "$side/$report" "reports/$side/"; done
+          done
+      - name: Summarize
+        if: ${{ !cancelled() }}
+        run: |
+          node head/scripts/compare-results.mjs --base reports/base --head reports/head \
+            >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo
+            echo "<details><summary>Head reports</summary>"
+            echo
+            for report in reports/head/*.md; do
+              sed 's/^# /### /' "$report"
+              echo
+            done
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: benchmark-results
+          path: reports

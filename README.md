@@ -72,35 +72,53 @@ vp run check:vize-cli
 It is intentionally excluded from the five-way Content Mapper table so that unlike pipelines are
 not presented as interchangeable.
 
+### CI comparison
+
+The [`benchmark`](./.github/workflows/benchmark.yml) workflow runs on pull requests that touch
+dependencies, scripts, the corpus, or tsconfig files, and on demand through `workflow_dispatch`
+(`base-ref`, `runs`, and `memory-runs` inputs). It checks out the base and head revisions into one
+`macos-15` job, alternates base and head for timing, `vize check` scaling, and peak memory, and
+writes a base → head table to the job summary. The new reports are uploaded as the
+`benchmark-results` artifact.
+
+GitHub-hosted runners are shared VMs with fewer cores than the recorded machine, so use the CI run
+to see whether a version bump moves each lane, not as the published figures. Compare two result
+directories locally with:
+
+```sh
+vp run compare --base <base-results-dir> --head <head-results-dir>
+```
+
 ## Recorded result
 
-Apple M5 Pro, 48 GiB RAM, Node.js 26.13.0, `vize@0.746.0`, `@vue/content-mapper@4.0.0-alpha.3`,
-`tsrs@0.25.0-ts7.1.0-beta`, `vue-tsc@3.3.14`; zero warmups and five fresh-process runs:
+Measured on 2026-12-07: Apple M5 Pro, 48 GiB RAM, Node.js 26.13.1,
+`vize@0.857.0`, `tsrs@7.1.0-rc.1`, `@vue/content-mapper@4.0.0-alpha.3`, `vue@3.5.44`,
+`vue-tsc@3.3.14`; zero warmups and five fresh-process runs:
 
-| Checker                              |   Median |           Range | Speedup vs vue-tsc |
-| ------------------------------------ | -------: | --------------: | -----------------: |
-| Vize Content Mapper + tsrs           |  1.143 s |   1.076–1.450 s |             20.88x |
-| Vize Content Mapper + TypeScript 7.1 |  3.384 s |   3.119–3.653 s |              7.05x |
-| Vue Content Mapper + tsrs            |  5.889 s |   5.422–6.132 s |              4.05x |
-| Vue Content Mapper + TypeScript 7.1  |  7.420 s |   6.551–7.993 s |              3.21x |
-| vue-tsc + TypeScript 6               | 23.852 s | 23.495–25.307 s |              1.00x |
+| Checker                                   |   Median |           Range | Speedup vs vue-tsc |
+| ----------------------------------------- | -------: | --------------: | -----------------: |
+| Vize Content Mapper + tsrs                |  1.245 s |   1.221–1.651 s |             20.27x |
+| Vize Content Mapper + TypeScript 7.1 beta |  3.180 s |   3.033–3.917 s |              7.93x |
+| Vue Content Mapper + tsrs                 |  5.957 s |   5.853–6.278 s |              4.24x |
+| Vue Content Mapper + TypeScript 7.1 beta  |  7.118 s |   7.039–7.673 s |              3.54x |
+| vue-tsc + TypeScript 6                    | 25.233 s | 24.453–25.860 s |              1.00x |
 
 The same run measured both `tsrs` paths with `--fast`:
 
 | Checker                    | Default | `--fast` | Speedup from `--fast` | Speedup vs vue-tsc |
 | -------------------------- | ------: | -------: | --------------------: | -----------------: |
-| Vize Content Mapper + tsrs | 1.143 s |  0.861 s |                 1.33x |             27.69x |
-| Vue Content Mapper + tsrs  | 5.889 s |  5.791 s |                 1.02x |              4.12x |
+| Vize Content Mapper + tsrs | 1.245 s |  0.610 s |                 2.04x |             41.35x |
+| Vue Content Mapper + tsrs  | 5.957 s |  5.570 s |                 1.07x |              4.53x |
 
-See the [Markdown report](./benchmark/results/2026-11-12T04-05-05Z.md) and
-[raw JSON](./benchmark/results/2026-11-12T04-05-05Z.json). Every measured invocation passed the
-exact 12-diagnostic parity gate, including both `--fast` paths.
+See the [Markdown report](./benchmark/results/2026-12-07T03-44-48Z.md) and
+[raw JSON](./benchmark/results/2026-12-07T03-44-48Z.json). Every measured invocation passed the exact
+12-diagnostic parity gate, including both `--fast` paths.
 
-The run started after the machine went quiet (load average below 4), and other processes used 0.78
-CPU cores on average. The report keeps every sample and uses the median; compare the ranges and raw
-JSON rather than the fastest sample alone. The Vize `--fast` median remained below one second, and
-its range (0.552–0.955 s) does not overlap the default range. The Vue `--fast` and default ranges
-overlap.
+tsrs targets TypeScript 7.1.1-rc; the separate `tsc` lanes remain pinned to 7.1.0-beta,
+and vue-tsc uses TypeScript 6.0.3. Diagnostic parity here applies to this synthetic corpus.
+Other applications and system processes remained active during measurement. These are absolute
+results from this session, without a paired old/new version comparison. Raw JSON records load
+averages, exact versions, the lockfile hash, and every sample; compare ranges as well as medians.
 
 ### `vize check` checker-worker scaling
 
@@ -108,35 +126,34 @@ With the same machine and corpus, fixing `--servers 1` and changing only `--chec
 
 | Checker workers per Corsa process |  Median |         Range | Speedup vs 1 checker |
 | --------------------------------: | ------: | ------------: | -------------------: |
-|                                 1 | 3.552 s | 3.541–4.211 s |                1.00x |
-|                                 2 | 2.302 s | 2.263–2.373 s |                1.54x |
-|                                 4 | 1.671 s | 1.621–1.794 s |                2.13x |
-|                                 8 | 1.437 s | 1.299–1.726 s |                2.47x |
+|                                 1 | 4.806 s | 4.617–5.004 s |                1.00x |
+|                                 2 | 3.254 s | 3.218–3.321 s |                1.48x |
+|                                 4 | 2.578 s | 2.525–2.938 s |                1.86x |
+|                                 8 | 2.416 s | 2.204–2.530 s |                1.99x |
 
-On the cold path, eight workers are 2.47x faster than one. Other processes used 0.44 CPU cores on
-average. See the [checker-scaling report](./benchmark/results/vize-checkers-2026-11-12T04-05-54Z.md)
-and [raw JSON](./benchmark/results/vize-checkers-2026-11-12T04-05-54Z.json). Each of the 20 measured
-invocations independently passed the exact 12-diagnostic parity gate.
+See the [checker-scaling report](./benchmark/results/vize-checkers-2026-12-07T03-46-01Z.md) and
+[raw JSON](./benchmark/results/vize-checkers-2026-12-07T03-46-01Z.json). Each of the 20 measured invocations independently
+passed the exact 12-diagnostic parity gate. Each invocation used a fresh HOME.
 
 ### Peak memory
 
 With the same versions, `vp run benchmark:memory` recorded the following peak RSS of each process
-tree (median of three runs):
+tree (median of three runs, sampled every 100 ms):
 
-| Checker                              | Peak tree RSS | Largest process | Processes | vs vue-tsc |
-| ------------------------------------ | ------------: | --------------: | --------: | ---------: |
-| Vize Content Mapper + tsrs `--fast`  |      1.19 GiB |        1.18 GiB |         2 |      0.32x |
-| Vize Content Mapper + tsrs           |      1.43 GiB |        1.36 GiB |         2 |      0.38x |
-| Vue Content Mapper + tsrs `--fast`   |      1.62 GiB |        0.98 GiB |         3 |      0.43x |
-| Vue Content Mapper + tsrs            |      1.77 GiB |        0.99 GiB |         3 |      0.47x |
-| Vue Content Mapper + TypeScript 7.1  |      2.64 GiB |        1.66 GiB |         3 |      0.71x |
-| Vize Content Mapper + TypeScript 7.1 |      2.75 GiB |        2.67 GiB |         2 |      0.73x |
-| vue-tsc + TypeScript 6               |      3.74 GiB |        3.74 GiB |         1 |      1.00x |
+| Checker                                   | Peak tree RSS | Largest process | Processes | vs vue-tsc |
+| ----------------------------------------- | ------------: | --------------: | --------: | ---------: |
+| Vize Content Mapper + tsrs `--fast`       |      1.08 GiB |        0.98 GiB |         2 |      0.29x |
+| Vize Content Mapper + tsrs                |      1.18 GiB |        1.08 GiB |         2 |      0.32x |
+| Vue Content Mapper + tsrs `--fast`        |      1.51 GiB |        1.00 GiB |         3 |      0.41x |
+| Vue Content Mapper + tsrs                 |      1.55 GiB |        0.96 GiB |         3 |      0.42x |
+| Vue Content Mapper + TypeScript 7.1 beta  |      2.65 GiB |        1.66 GiB |         3 |      0.72x |
+| Vize Content Mapper + TypeScript 7.1 beta |      2.81 GiB |        2.71 GiB |         2 |      0.76x |
+| vue-tsc + TypeScript 6                    |      3.68 GiB |        3.68 GiB |         1 |      1.00x |
 
-Vize + tsrs `--fast` used 1.19 GiB, 68% less than vue-tsc and 27% less than Vue Content Mapper +
-tsrs `--fast`. Other processes used 0.53 CPU cores on average. See the
-[memory report](./benchmark/results/memory-2026-11-12T04-08-50Z.md) and
-[raw JSON](./benchmark/results/memory-2026-11-12T04-08-50Z.json).
+See the [memory report](./benchmark/results/memory-2026-12-07T03-49-23Z.md) and
+[raw JSON](./benchmark/results/memory-2026-12-07T03-49-23Z.json), which also include `vize check` with 1, 2, 4, and 8 checkers.
+All 33 memory measurements passed the exact 12-diagnostic parity gate. Shared pages are counted
+once per process, so process-tree RSS is a comparison aid rather than exact physical memory.
 
 ## Performance target
 
@@ -167,10 +184,12 @@ COMPONENT_COUNT=3000 vp run generate
 - [`tsconfig.vue-content-mapper.json`](./tsconfig.vue-content-mapper.json) selects
   `@vue/content-mapper@4.0.0-alpha.3`.
 - [`tsconfig.vize-content-mapper.json`](./tsconfig.vize-content-mapper.json) selects
-  `vize@0.746.0`.
+  `vize@0.857.0`.
 
 Both Content Mapper configurations run unchanged on `typescript@7.1.0-beta` and
-`tsrs@0.25.0-ts7.1.0-beta`; only the executable changes. The `--fast` rows add only that flag.
+`tsrs@7.1.0-rc.1`; only the executable changes. tsrs now targets TypeScript 7.1.1-rc,
+while the separate `tsc` lanes remain pinned to 7.1.0-beta. The diagnostic gate checks parity
+on this corpus across those versions. The `--fast` rows add only that flag.
 
 Content Mappers execute external programs, so the TypeScript and tsrs commands explicitly pass
 `--runExternalCode`.
